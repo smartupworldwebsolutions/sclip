@@ -210,6 +210,7 @@ DEFAULT_CONFIG = {
     "capture_images": True,
     "ignore_passwords": True,
     "popup_position": "cursor",  # "cursor" or "center"
+    "auto_hide_on_blur": False,  # Keep window open when clicking desktop unless enabled
 }
 
 
@@ -1076,9 +1077,10 @@ class SClipWindow(QWidget):
         self.setWindowTitle(f"{APP_NAME} — SmartUpWorld Clipboard Manager")
         self.setWindowIcon(self.app_icon)
         self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint
+            Qt.WindowType.Window
+            | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowMinimizeButtonHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.resize(430, 560)
@@ -1091,7 +1093,7 @@ class SClipWindow(QWidget):
         self.native.clipboard_changed.connect(self._on_clipboard_update)
         self.native.hotkey_triggered.connect(self.toggle_popup)
 
-        # Auto-dismiss when clicking outside SClip
+        # Optional auto-dismiss when clicking outside SClip
         QApplication.instance().applicationStateChanged.connect(self._on_app_state_changed)
 
         self.refresh_list()
@@ -1115,7 +1117,7 @@ class SClipWindow(QWidget):
         header.setFixedHeight(46)
         h_layout = QHBoxLayout(header)
         h_layout.setContentsMargins(14, 0, 10, 0)
-        h_layout.setSpacing(8)
+        h_layout.setSpacing(6)
 
         logo_lbl = QLabel()
         logo_lbl.setPixmap(render_sclip_pixmap(22))
@@ -1131,6 +1133,12 @@ class SClipWindow(QWidget):
 
         h_layout.addStretch()
 
+        self.pin_win_btn = QPushButton()
+        self.pin_win_btn.setObjectName("IconBtn")
+        self.pin_win_btn.clicked.connect(self._toggle_auto_hide_on_blur)
+        self._sync_pin_win_btn()
+        h_layout.addWidget(self.pin_win_btn)
+
         clear_btn = QPushButton("Clear")
         clear_btn.setObjectName("IconBtn")
         clear_btn.setToolTip("Clear unpinned clipboard history")
@@ -1143,9 +1151,15 @@ class SClipWindow(QWidget):
         menu_btn.clicked.connect(self._open_settings_menu)
         h_layout.addWidget(menu_btn)
 
+        min_btn = QPushButton("—")
+        min_btn.setObjectName("IconBtn")
+        min_btn.setToolTip("Minimize to taskbar")
+        min_btn.clicked.connect(self.showMinimized)
+        h_layout.addWidget(min_btn)
+
         close_btn = QPushButton("✕")
         close_btn.setObjectName("IconBtn")
-        close_btn.setToolTip("Hide (Esc)")
+        close_btn.setToolTip("Hide to system tray (Esc)")
         close_btn.clicked.connect(self.hide)
         h_layout.addWidget(close_btn)
 
@@ -1277,14 +1291,14 @@ class SClipWindow(QWidget):
 
         self.refresh_list()
         self._position_near_cursor()
-        self.show()
+        self.showNormal()
         self.raise_()
         self.activateWindow()
         self.search_input.setFocus()
         self.search_input.selectAll()
 
     def toggle_popup(self) -> None:
-        if self.isVisible():
+        if self.isVisible() and not self.isMinimized():
             self.hide()
         else:
             self.show_popup()
@@ -1306,7 +1320,33 @@ class SClipWindow(QWidget):
 
         self.move(x, y)
 
+    def _sync_pin_win_btn(self) -> None:
+        auto_hide = bool(self.config.get("auto_hide_on_blur", False))
+        if auto_hide:
+            self.pin_win_btn.setText("Auto-Hide: ON")
+            self.pin_win_btn.setToolTip(
+                "Window hides when clicking outside (click to keep open)"
+            )
+            self.pin_win_btn.setStyleSheet("")
+        else:
+            self.pin_win_btn.setText("Pinned Open")
+            self.pin_win_btn.setToolTip(
+                "Window stays open when clicking desktop (click to enable auto-hide)"
+            )
+            self.pin_win_btn.setStyleSheet(
+                "color: #38BDF8; border-color: rgba(56, 189, 248, 0.45);"
+            )
+
+    def _toggle_auto_hide_on_blur(self) -> None:
+        new_val = not bool(self.config.get("auto_hide_on_blur", False))
+        self._update_cfg("auto_hide_on_blur", new_val)
+        self._sync_pin_win_btn()
+
     def _on_app_state_changed(self, state: Qt.ApplicationState) -> None:
+        if not self.config.get("auto_hide_on_blur", False):
+            return
+        if QApplication.activePopupWidget() or QApplication.activeModalWidget():
+            return
         if state != Qt.ApplicationState.ApplicationActive and self.isVisible():
             self.hide()
 
@@ -1582,6 +1622,17 @@ class SClipWindow(QWidget):
             lambda checked: self._update_cfg("popup_position", "center" if checked else "cursor")
         )
         menu.addAction(pos_act)
+
+        blur_act = QAction("Auto-Hide When Clicking Outside", self)
+        blur_act.setCheckable(True)
+        blur_act.setChecked(bool(self.config.get("auto_hide_on_blur", False)))
+        blur_act.triggered.connect(
+            lambda checked: (
+                self._update_cfg("auto_hide_on_blur", checked),
+                self._sync_pin_win_btn(),
+            )
+        )
+        menu.addAction(blur_act)
 
         menu.addSeparator()
 
